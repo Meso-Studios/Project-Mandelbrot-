@@ -83,3 +83,40 @@ export const MIXES = {
   gas: [[1, 0.86], [2, 0.136], [6, 0.002], [7, 0.001], [8, 0.001]],
   life: [[1, 0.62], [8, 0.24], [6, 0.12], [7, 0.011], [20, 0.0022], [15, 0.0022], [16, 0.0004], [19, 0.0006], [11, 0.0004], [26, 0.0001]],
 };
+
+// SYSTEM 27 - The whole table, everywhere. Where each of the 118 elements was forged, when it first appeared in this
+// universe, and how a planet sorts them: iron-lovers sink, rock-lovers float, gas-lovers fly, short-lived ones vanish.
+const SID = new Set([26, 27, 28, 42, 44, 45, 46, 74, 75, 76, 77, 78, 79, 32, 43, 107, 108, 109, 110, 111]);
+const CHA = new Set([16, 29, 30, 31, 33, 34, 47, 48, 49, 50, 51, 52, 80, 81, 82, 83, 84, 112, 113, 114, 115, 116]);
+const ATM = new Set([1, 2, 7, 10, 18, 36, 54, 86, 118]);
+export const affinity = (Z) => (ATM.has(Z) ? 'air' : SID.has(Z) ? 'iron' : CHA.has(Z) ? 'sulphide' : 'rock');
+export function forge(Z) {
+  if (Z <= 2) return 'the big bang'; if (Z === 3) return 'the big bang and small stars'; if (Z <= 5) return 'cosmic rays breaking bigger atoms';
+  if (Z <= 7) return 'dying small stars'; if (Z <= 20) return 'exploding big stars'; if (Z <= 30) return 'exploding white dwarfs and big stars';
+  if (Z <= 41 || [56, 57, 58, 82, 38, 39, 40, 50].includes(Z)) return 'slow neutron cooking in giant stars'; if (Z <= 98) return 'colliding neutron stars'; return 'the first second after neutron stars collide';
+}
+/** When does element Z first exist? (seconds) */
+export function firstTime(Z, cosmo) {
+  if (Z <= 3) return 200; const t = cosmo.aFirst > 0 ? cosmo.tOf(cosmo.aFirst) : Infinity, Y = 3.15576e7;
+  return t + (Z <= 5 ? 5e6 : Z <= 7 ? 4e7 : Z <= 30 ? 3e6 : Z <= 41 ? 1.2e8 : 3e7) * Y;
+}
+/** Mass fractions of every element in a planet's core, mantle, crust, sea and air, at a given age (s). */
+export function planetElements(mt, p, frame, age) {
+  const r = new Rng(hash3(p.seed, 0xe1e, 3)), n = mt.n, out = { core: new Float64Array(119), mantle: new Float64Array(119), crust: new Float64Array(119), sea: new Float64Array(119), air: new Float64Array(119), total: new Float64Array(119) }, yr = age / 3.15576e7;
+  const gas = p.env > 0.3, hot = clamp((p.F ?? 1) / 6, 0, 1), fc = gas ? 0.02 : clamp(p.cmf, 0.02, 0.9), fm = gas ? 0.05 : 1 - fc;
+  for (let Z = 1; Z <= 118; Z++) {
+    const e = mt.table[Z - 1], A = e.A, k = affinity(Z), spice = Math.pow(10, r.normal(0, Z > 30 ? 0.35 : 0.08)); let q = n[Z] * A * spice;
+    if (gas) { /* giants keep nearly everything */ } else if (k === 'air') q *= Z === 1 ? 2e-5 + p.water * 0.15 : Z === 7 ? 4e-3 : 1e-6; else if (Z === 6) q *= 3e-3; else if (Z === 8) q *= 0.32 + p.water; else if (Z === 16 || CHA.has(Z)) q *= 0.12 * (1 - 0.8 * hot); else if ([11, 19, 37, 55, 9, 17, 35, 53].includes(Z)) q *= 0.25 * (1 - 0.7 * hot);
+    if (e.logHalf < 30) q *= Math.pow(2, -Math.min(1000, yr / Math.pow(10, e.logHalf))) + (Z > 83 && Z < 92 ? 1e-9 : 0) * (n[92] + n[90]) / Math.max(n[Z], 1e-30);   // decay, topped up by uranium and thorium chains
+    const kc = k === 'iron' ? 12 : k === 'sulphide' ? 1.6 : k === 'air' ? 0.05 : Z === 26 ? 12 : 0.02, kr = [92, 90, 19, 37, 55, 56, 57, 58, 38, 3, 13, 14, 11].includes(Z) ? 14 : k === 'iron' ? 0.4 : 1.1;
+    out.core[Z] = gas ? (Z > 2 ? q : 0) : q * kc; out.mantle[Z] = gas ? q : q; out.crust[Z] = gas ? 0 : q * kr; out.total[Z] = q;
+    out.sea[Z] = Z === 1 ? 0.108 : Z === 8 ? 0.857 : q * ([11, 17, 35, 53, 5, 16, 12, 20, 19].includes(Z) ? 0.9 : 1e-5);
+  }
+  if (frame) { const P = (frame.N2 + frame.O2 + frame.CO2 + frame.CH4 + frame.Ar + frame.H2 + frame.H2O) || 1; out.air[7] = frame.N2 * 28 / P; out.air[8] = (frame.O2 * 32 + frame.CO2 * 32 + frame.H2O * 16) / P; out.air[6] = (frame.CO2 * 12 + frame.CH4 * 12) / P; out.air[18] = frame.Ar * 40 / P; out.air[1] = (frame.H2 * 2 + frame.H2O * 2 + frame.CH4 * 4) / P; for (const [z, f] of [[2, 5e-6], [10, 1.8e-5], [36, 1e-6], [54, 9e-8], [86, 1e-18]]) out.air[z] = f; if (gas) for (let Z = 1; Z <= 118; Z++) out.air[Z] = n[Z] * mt.table[Z - 1].A; }
+  for (const k in out) { let s = 0; for (const v of out[k]) s += v; if (s > 0) for (let i = 0; i < 119; i++) out[k][i] /= s; }
+  if (!gas) for (let Z = 1; Z <= 118; Z++) out.total[Z] = fc * out.core[Z] + fm * out.mantle[Z];
+  // Which element is this world unusually rich in? (against the cosmic average)
+  let best = 0, bz = 26; for (let Z = 21; Z <= 92; Z++) { const c = n[Z] * mt.table[Z - 1].A, f = c > 0 ? out.crust[Z] / c : 0; if (f > best && Z !== 26) { best = f; bz = Z; } } out.famous = bz;
+  return out;
+}
+export const NAMES_LONG = 'Hydrogen Helium Lithium Beryllium Boron Carbon Nitrogen Oxygen Fluorine Neon Sodium Magnesium Aluminium Silicon Phosphorus Sulphur Chlorine Argon Potassium Calcium Scandium Titanium Vanadium Chromium Manganese Iron Cobalt Nickel Copper Zinc Gallium Germanium Arsenic Selenium Bromine Krypton Rubidium Strontium Yttrium Zirconium Niobium Molybdenum Technetium Ruthenium Rhodium Palladium Silver Cadmium Indium Tin Antimony Tellurium Iodine Xenon Caesium Barium Lanthanum Cerium Praseodymium Neodymium Promethium Samarium Europium Gadolinium Terbium Dysprosium Holmium Erbium Thulium Ytterbium Lutetium Hafnium Tantalum Tungsten Rhenium Osmium Iridium Platinum Gold Mercury Thallium Lead Bismuth Polonium Astatine Radon Francium Radium Actinium Thorium Protactinium Uranium Neptunium Plutonium Americium Curium Berkelium Californium Einsteinium Fermium Mendelevium Nobelium Lawrencium Rutherfordium Dubnium Seaborgium Bohrium Hassium Meitnerium Darmstadtium Roentgenium Copernicium Nihonium Flerovium Moscovium Livermorium Tennessine Oganesson'.split(' ');

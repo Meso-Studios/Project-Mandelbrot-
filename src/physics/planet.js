@@ -22,7 +22,8 @@ export const psat = (T, k = 1) => { const t = clamp(T / k, 120, 640); return 0.0
 export function opticalDepth(g, T, k, RH = 0.7, water = 1) {
   const P = Math.max(1e-9, totalP(g)), vap = Math.min(RH * psat(T, k), water * 270);
   const c = 5.0 * Math.pow(Math.max(g.CO2, 0), 0.40) * Math.pow(P, 0.33);
-  const v = (2.02 * Math.pow(vap, 0.29) + 4 * vap) * Math.pow(Math.min(1, P + vap), 0.15);   // line wings, then steam continuum
+  const steam = Math.min(4 * vap, Math.max(0.3, (SIGMA_SB * T ** 4 / 285 - 1) / 0.75 - c));             // Simpson-Nakajima limit: wet air can shed at most ~285 W/m²
+  const v = (2.02 * Math.pow(vap, 0.29) + steam) * Math.pow(Math.min(1, P + vap), 0.15);   // line wings, then steam continuum
   return { tau: c + v + 1.9 * Math.pow(Math.max(g.CH4, 0), 0.42) + 0.9 * Math.pow(Math.max(g.H2, 0), 0.75), vap };
 }
 export const totalP = (g) => (g.N2 || 0) + (g.O2 || 0) + (g.CO2 || 0) + (g.CH4 || 0) + (g.H2 || 0) + (g.Ar || 0);
@@ -66,8 +67,9 @@ export function climate({ S, gases, grav = 9.81, obliq = 0.41, rotH = 24, ocean 
     if (mx < 0.05) break;
   }
   let m = 0, lo = 1e9, hi = 0; for (const t of T) { m += t / NB; lo = Math.min(lo, t); hi = Math.max(hi, t); }
-  const boil = 373 * k * (1 + 0.085 * Math.log(Math.max(P + vap, 1e-4)));
-  return { T: m, bands: T, Tmin: lo, Tmax: hi, albedo: Am, ice, vap, P: P + vap, snowball: ice > 0.93, runaway: m / k > 340 && vap > 0.8 * Math.min(1, water), boil, liquid: water > 1e-4 && P + vap > 0.0061 && hi / k > 271 && m < boil && m / k < 640 };
+  // Seas exist while vapour pressure is below what the whole inventory could supply and below the critical point (647 K)
+  const inv = water * 270, seas = water > 1e-4 && vap < 0.96 * inv && m / k < 640, run = !seas && water > 1e-4 && m / k > 330;
+  return { T: m, bands: T, Tmin: lo, Tmax: hi, albedo: Am, ice, vap, P: P + vap, snowball: ice > 0.93, runaway: run, liquid: seas && P + vap > 0.0061 && hi / k > 271 };
 }
 
 export const insolation = (Lsun, a) => Lsun * LSUN / (4 * Math.PI * (a * AU) ** 2);
