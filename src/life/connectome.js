@@ -13,7 +13,7 @@ export function connectome(body, origin) {
   const { x, net, hash } = body, K = origin.kernel, r = new Rng(hash ^ 0xb7a1), think = origin.mindF > 0 && body.multi && !body.plant && x[T.nerve] > 0.3;
   if (!think) return { units: 0, links: 0, per: 0, areas: [], P: [], K, hash, exc: 0.8 };
   // Brain mass from body mass (Jerison's 2/3 law) times a lift set by the brain gene; packing falls slowly with size
-  const grams = body.mass * 1000, bm = 0.12 * Math.pow(Math.max(grams, 1e-9), 2 / 3) * Math.pow(10, 2.4 * (x[T.brain] - 0.6)) * clamp(origin.mindF, 0.1, 1), unitVol = Math.pow(K.size / 1.6e-5, 3), units = clamp(bm * 6.4e7 * Math.pow(Math.max(bm, 1e-6), -0.03) / unitVol, 12, 1e15);
+  const grams = body.mass * 1000, bm = 0.12 * Math.pow(Math.max(grams, 1e-9), 2 / 3) * Math.pow(10, 2.4 * (x[T.brain] - 0.6)) * clamp(origin.mindF, 0.1, 1), unitVol = Math.pow(K.size / 1.6e-5, 3), units = body.units || clamp(bm * 6.4e7 * Math.pow(Math.max(bm, 1e-6), -0.03) / unitVol, 12, 1e15);
   const per = clamp(Math.pow(10, 1.2 + 2.6 * x[T.brain] * (0.6 + 0.4 * x[T.nerve])), 6, Math.min(3e4, units / 2)), nA = clamp(Math.round(2 + 0.9 * Math.log10(units) * (0.4 + x[T.brain])), 2, 16), areas = [];
   for (let a = 0; a < nA; a++) {
     const f = new Float32Array(NREG); for (let j = 0; j < NREG; j++) f[j] = net.reg[j] * (0.3 + 1.7 * u01(hash3(hash, 0x40 + j, a))); const e = settle(net, f), id = Array.from(e.subarray(GENES)), job = JOB[a < 8 ? a : a];

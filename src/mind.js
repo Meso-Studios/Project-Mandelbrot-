@@ -9,10 +9,11 @@ import { BrainGfx } from './gfx/brain.js';
 
 export class Mind {
   constructor(app, view, c) {
-    this.app = app; this.view = view; this.c = c; const O = (this.O = view.h.origins[c.s.o]), b = (this.b = c.b), x = b.x; this.C = connectome(b, O); this.yaw = c.yaw; this.pitch = 0; this.manual = false; this.thoughts = []; this.next = 1.2; this.showBrain = false; this.by = 0.5; this.t = 0;
+    this.app = app; this.view = view; this.c = c; const O = (this.O = c.O || view.h.origins[c.s.o]), b = (this.b = c.b), x = b.x; this.C = connectome(b, O); this.yaw = c.yaw; this.pitch = 0; this.manual = false; this.thoughts = []; this.next = 1.2; this.showBrain = false; this.by = 0.5; this.t = 0;
     this.live = this.C.units ? new LiveMind(this.C) : null; this.test = null; if (this.C.units) setTimeout(() => (this.test = mindTest(this.C)), 700);
     // eyes: count, sharpness, colour band; nothing to see with means the world arrives as warmth, touch and smell
     this.sees = b.eyes > 0 && b.multi || !b.multi && x[T.photo] > 0.5; const acuity = b.multi ? clamp(0.25 * Math.log10(1 + b.len * b.eyeSize * 900) * (0.6 + x[T.nerve]), 0, 1) : 0; this.acuity = this.sees ? acuity : 0; this.facets = b.multi && b.eyes >= 5 ? Math.round(34 + 90 * acuity) : 0; this.hueShift = (u01(hash2(b.hash, 61)) - 0.5); this.colour = this.sees ? clamp(x[T.eyes] * 1.3, 0, 1) : 0;
+    if (b.template) { this.acuity = b.eyes > 0 ? 0.93 : 0; this.facets = 0; this.hueShift = 0; this.colour = 1; }
     this.fov = clamp(58 + 16 * (b.eyes || 0) * (b.carn > 0.6 ? 0.4 : 1), 50, 120);
     // Small bodies refresh faster, so a second feels longer (Healy et al. 2013); alien signal speeds stretch it further
     const hz = clamp(62 * Math.pow(b.mass / 60, -0.085) * clamp(Math.pow(O.kernel.beat / 12, 0.18), 0.15, 3), 1.5, 900); this.hz = hz; this.slow = clamp(62 / hz, 0.12, 2.4); this.second = hz / 62; this.gfx = new BrainGfx(app.g); if (this.C.units) this.gfx.load(this.C, app.q); this.words = this.C.units > 3e9 && x[T.social] > 0.4 ? 3 : this.C.units > 1e7 ? 2 : this.C.units > 1e4 ? 1 : 0; this.sense();
