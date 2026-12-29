@@ -8,8 +8,8 @@ import { Rng, hash2, hash3 } from '../core/rng.js';
 import { clamp, smooth, lerp, GYR, MYR, YR } from '../core/units.js';
 import { starState } from '../physics/stars.js';
 import { climate, insolation, radiogenic, totalP, psat, escapeV, jeans, WEIGHT } from '../physics/planet.js';
-import { bodyPlan, T, GENES } from './dna.js';
-import { media, sparkRate, choose, rollOrigin, makeHeredity } from './genesis.js';
+import { T, GENES } from './dna.js';
+import { media, sparkRate, rollOrigin, makeHeredity } from './genesis.js';
 
 const ROOT = 'Arch Bry Cal Cten Dros Ech Fung Gast Hal Lept Mega Nect Ophi Pter Rhiz Sten Tetr Uro Veno Xen Zyg Acro Bath Cer Derm Eury Phyl Tham Lith Pyr Chlor Cyan Rhod Mel Leuc Orth Plat Trich'.split(' ');
 const MID = 'o a i osa eno ali oni ura ive era odo ico'.split(' '), GEN = 'don saurus therium phyta nema ptera morpha stoma cystis ceras lepis derma pus theca spora coccus bacter gyra vora mys'.split(' ');
@@ -27,7 +27,7 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
   let bands = null, life = false, everLife = false, sub = false, euk = false, biomass = 0, civ = null, tCarbon = 0, prevSnow = false, prevLiquid = false, oxi = false, landLife = false, dead = false, lastBig = -1, prevRun = false, uid = 0;
   const say = (t, type, n, x = '', mag = 0, extra) => events.push({ t, type, n, x, mag, ...extra });
   const solid = p.env < 0.003, Ve = escapeV(p.m, p.r);
-  const addSp = (t, parent, genome, x) => { const s = { id: uid++, parent: parent ? parent.id : -1, born: t, died: Infinity, name: latin(r), genome, x, o: origins.length - 1, share: 0.01, W: 0, peak: 0, muts: parent ? parent.muts : 0, hist: [] }; species.push(s); alive.push(s); return s; };
+  const addSp = (t, parent, genome, full = H.full(genome)) => { const s = { id: uid++, parent: parent ? parent.id : -1, born: t, died: Infinity, name: latin(r), genome, x: full.x, net: full.net, o: origins.length - 1, share: 0.01, W: 0, peak: 0, muts: parent ? parent.muts : 0, hist: [] }; species.push(s); alive.push(s); return s; };
   const kill = (s, t, why) => { s.died = t; s.why = why; const i = alive.indexOf(s); if (i >= 0) alive.splice(i, 1); };
   const hist = (t) => (t < 100 * MYR ? 3 * MYR : t < 8 * GYR ? 7 * MYR : t / 140);
   let t = 5 * MYR, step = 0;
@@ -93,10 +93,10 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
     if (!life && t > 80 * MYR) {
       const sp = sparkRate(med, Tk, d.life0, luck * laws.abio * (everLife ? 0.5 : 1));
       if (sp.sum > 0 && r.chance(1 - Math.exp(-sp.sum * dG))) {
-        const [, sc, so] = choose(r, sp); O = rollOrigin(r, sc, so, laws.bases, p.seed); origins.push(O); H = makeHeredity(O); euk = false; sub = subOcean;
+        let u = r.next() * sp.sum, so = sp.list[0][1]; for (const [q, n] of sp.list) { so = n; if ((u -= q) < 0) break; } O = rollOrigin(r, so, { T: Tk, heat, tide: (p.tide || 0) + (p.moons?.[0]?.m > 0.003 * p.m ? 0.7 : 0), matter }, laws.bases, p.seed); origins.push(O); H = makeHeredity(O); euk = false; sub = subOcean;
         life = everLife = true; let g, x, best = null, bw = 1e9;
-        for (let i = 0; i < 260; i++) { g = H.random(r); x = H.express(g); const w = 3 * Math.max(0, x[T.multi] - 0.4) + 3 * Math.max(0, x[T.cell] - 0.38) + 2 * Math.max(0, x[T.photo] - 0.45) + 3 * Math.abs(O.T0 + O.dT * x[T.topt] - Tk) / O.dT; if (w < bw) { bw = w; best = [g, x]; } }
-        const s = addSp(t, null, ...best); s.share = 1; say(t, 'life', O.normal ? 'Life begins' : 'Life begins, but strangely', O.normal ? (sub ? 'In the dark, beside hot rock under the ice.' : 'A molecule makes a copy of itself, with a mistake.') : O.text, 1);
+        for (let i = 0; i < 260; i++) { g = H.random(r); x = H.express(g); const w = 3 * Math.max(0, x[T.multi] - 0.4) + 3 * Math.max(0, x[T.cell] - 0.38) + 2 * Math.max(0, x[T.photo] - 0.45) + 3 * Math.abs(O.T0 + O.dT * x[T.topt] - Tk) / O.dT; if (w < bw) { bw = w; best = g; } }
+        const s = addSp(t, null, best); s.share = 1; say(t, 'life', O.normal ? 'Life begins' : 'Life begins, but strangely', O.normal ? `${O.anomaly.text} A molecule makes a copy of itself, with a mistake.` : O.text, 1);
       }
     }
     const home = O ? med[O.solvent] || 0 : 0;
@@ -133,12 +133,16 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
         const c = crowd(s.x, s); s.W = env(s.x, c);
         const Ne = 2e3 * Math.pow(10, 3 * (1 - s.x[T.multi])), n = props * Math.pow(effort, 0.5) * (1.4 - 0.8 * s.x[T.repair]) * Math.min(3, dt / (6 * MYR)), np = Math.floor(n) + (r.chance(n % 1) ? 1 : 0);
         for (let i = 0; i < np; i++) {
-          const donor = s.x[T.cell] < 0.45 && alive.length > 1 ? r.pick(alive).genome : null, [g, ti] = H.mutate(s.genome, r, donor), v = H.trait(g, ti), old = s.x[ti];
+          const donor = s.x[T.cell] < 0.45 && alive.length > 1 ? r.pick(alive).genome : null, [g, ti] = H.mutate(s.genome, r, donor);
+          if (ti >= GENES) {                                                                 // a switch gene moved: many traits shift at once
+            const f = H.full(g), W2 = env(f.x, c); if (r.chance(1 - Math.pow(1 - kimura(clamp(W2 - s.W, -1, 1), Ne), 400))) { s.genome = g; s.x = f.x; s.net = f.net; s.W = W2; s.muts++; } continue;
+          }
+          const v = H.quick(g, ti, s.net), old = s.x[ti];
           if (v === old) { if (r.chance(0.5)) { s.genome = g; s.muts++; } continue; }       // silent: drifts
           s.x[ti] = v; const W2 = env(s.x, c), sel = W2 - s.W;
           // thousands of copies of each mutation arise per step, so the chance that one sweeps is compounded
           const pf = 1 - Math.pow(1 - kimura(clamp(sel, -1, 1), Ne), 400);
-          if (r.chance(pf)) { s.genome = g; s.W = W2; s.muts++; } else s.x[ti] = old;
+          if (r.chance(pf)) { s.genome = g; s.W = W2; s.muts++; } else { s.x[ti] = old; H.quick(s.genome, ti, s.net); }
         }
       }
       // ecology: shares follow fitness; the unfit fade
@@ -155,7 +159,7 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
       for (const s of [...alive]) {
         if (s.share < 3e-4 || s.W < -3.2 || (alive.length > 3 && r.chance((0.05 + 0.12 * smooth(0.45, 0.6, s.x[T.multi])) * smooth(0.01, 0.0005, s.share) * dt / (7 * MYR)))) { if (alive.length > 1 || s.W < -4.2) { kill(s, t, 'outcompeted'); continue; } }
         if (alive.length < 110 && r.chance(clamp((0.03 + 0.55 * room) * Math.pow(s.share, 0.25) * (0.5 + 0.5 * s.x[T.multi]) * dt / (7 * MYR), 0, 0.6))) {
-          let g = s.genome, x = s.x; const founder = 3 + r.int(8); for (let i = 0; i < founder; i++) [g] = H.mutate(g, r, null); x = H.express(g); const c = addSp(t, s, g, x); c.share = s.share * 0.3; s.share *= 0.7; c.name = r.chance(0.55) ? `${s.name.split(' ')[0]} ${r.pick(EPI)}` : latin(r);
+          let g = s.genome; const founder = 3 + r.int(8); for (let i = 0; i < founder; i++) [g] = H.mutate(g, r, null); const c = addSp(t, s, g); c.share = s.share * 0.3; s.share *= 0.7; c.name = r.chance(0.55) ? `${s.name.split(' ')[0]} ${r.pick(EPI)}` : latin(r);
         }
       }
       if (!alive.length && life) { life = false; say(t, 'sterile', 'All life ends', 'No niche was left to hide in.', 1); }
@@ -184,6 +188,7 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
   }
   for (const s of alive) { if (t >= end * 0.999) { s.died = t; s.why = 'the star died'; } }
   if (life && t >= end * 0.99) say(t, 'sterile', 'All life ends', 'The star swells and the world is ash.', 1);
+  for (const s of species) delete s.net;
   events.sort((a, b) => a.t - b.t);
   return { frames, events, species, civ, origins, luck, end: t };
 }
