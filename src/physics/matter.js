@@ -24,7 +24,7 @@ export function periodicTable(L, seed) {
     for (let q = Z; q < Z * 2.8 + 6 && Z > 1; q++) {
       const zs = (4 * 23.7 * L.alphaS + 0.78) / (2 * (4 * 23.7 * L.alphaS / q + 0.711 * L.alpha / Math.cbrt(q)));
       if (Math.abs(zs - Z) > (Z % 2 ? 0.55 : 1.05)) continue;
-      const B = binding(q, Z, L), Ba = Math.max(28.3 * L.alphaS, 1), qa = q > 100 ? binding(q - 4, Z - 2, L) + Ba - B : -9;
+      const B = binding(q, Z, L), Ba = Math.max(28.3 * L.alphaS, 1), qa = q > 100 ? binding(q - 4, Z - 2, L) + Ba - B - (Z > 87 && Z < 100 ? 0.27 : 0) : -9;           // football-shaped actinides hold on a little longer
       const fiss = Z * Z / q * L.alpha / (L.alphaS * 49), gn = fiss > 1 ? -18 : qa > 1.5 ? clamp(1.61 * Z / Math.sqrt(qa) - 1.61 * Z ** (2 / 3) - 28.9, -20, 30) : 99;   // Geiger-Nuttall, log10 yr
       const lh = Math.min(gn, 30); if (lh > logHalf + 0.01 || (lh > logHalf - 0.01 && B / q > bb)) { logHalf = lh; A = q; bb = B / q; }
     }
@@ -48,8 +48,8 @@ export function abundances(L, d, bbn, Z = 0.014) {
   for (let z = 4; z <= 118; z++) {
     let l;
     if (z === 4) l = -10.6; else if (z === 5) l = -9.3;
-    else if (z < 21) l = -3.35 - 0.155 * (z - 6) + (z % 2 ? -1.0 : 0) + (z === 8 ? 0.35 : 0) + (z === 9 ? -2.4 : 0);
-    else if (z < 32) l = -4.5 - 0.17 * (z - 26) ** 2 * (z < 26 ? 0.55 : 0.75) + (z % 2 ? -0.9 : 0);
+    else if (z < 21) l = -3.35 - 0.155 * (z - 6) + (z % 2 ? -1.0 : 0) + (z === 8 ? 0.35 : z === 14 ? 0.2 : z === 12 ? -0.1 : 0) + (z === 9 ? -2.4 : 0);
+    else if (z < 32) l = -4.5 - 0.17 * (z - 26) ** 2 * (z < 26 ? 2.7 : 1.85) + (z % 2 ? -0.9 : 0);
     else l = -8.8 - 0.019 * (z - 32) + 0.7 * Math.exp(-(((z - 54) / 4) ** 2)) + 1.2 * Math.exp(-(((z - 78) / 4) ** 2)) + (z % 2 ? -0.5 : 0) - (z > 83 ? 1.6 : 0);
     let y = Math.pow(10, clamp(l, -14, 0)) * m * d.stars;
     if (z >= 6) y *= clamp(d.carbon * 1.03, 0, 1); if (z > d.Zmax) y = 0;
@@ -100,16 +100,18 @@ export function firstTime(Z, cosmo) {
   if (Z <= 3) return 200; const t = cosmo.aFirst > 0 ? cosmo.tOf(cosmo.aFirst) : Infinity, Y = 3.15576e7;
   return t + (Z <= 5 ? 5e6 : Z <= 7 ? 4e7 : Z <= 30 ? 3e6 : Z <= 41 ? 1.2e8 : 3e7) * Y;
 }
+// how strongly the first melts carry each element up into the crust
+const KR = { 3: 14, 8: 1.05, 11: 9, 12: 0.12, 13: 4.2, 14: 1.45, 19: 60, 20: 2.2, 22: 6, 24: 0.05, 25: 0.6, 26: 0.13, 37: 80, 55: 90, 56: 60, 57: 30, 58: 30, 90: 60, 92: 70 };
 /** Mass fractions of every element in a planet's core, mantle, crust, sea and air, at a given age (s). */
 export function planetElements(mt, p, frame, age) {
   const r = new Rng(hash3(p.seed, 0xe1e, 3)), n = mt.n, out = { core: new Float64Array(119), mantle: new Float64Array(119), crust: new Float64Array(119), sea: new Float64Array(119), air: new Float64Array(119), total: new Float64Array(119) }, yr = age / 3.15576e7;
   const gas = p.env > 0.3, hot = clamp((p.F ?? 1) / 6, 0, 1), fc = gas ? 0.02 : clamp(p.cmf, 0.02, 0.9), fm = gas ? 0.05 : 1 - fc;
   for (let Z = 1; Z <= 118; Z++) {
     const e = mt.table[Z - 1], A = e.A, k = affinity(Z), spice = Math.pow(10, r.normal(0, Z > 30 ? 0.35 : 0.08)); let q = n[Z] * A * spice;
-    if (gas) { /* giants keep nearly everything */ } else if (k === 'air') q *= Z === 1 ? 2e-5 + p.water * 0.15 : Z === 7 ? 4e-3 : 1e-6; else if (Z === 6) q *= 3e-3; else if (Z === 8) q *= 0.32 + p.water; else if (Z === 16 || CHA.has(Z)) q *= 0.12 * (1 - 0.8 * hot); else if ([11, 19, 37, 55, 9, 17, 35, 53].includes(Z)) q *= 0.25 * (1 - 0.7 * hot);
+    if (gas) { /* giants keep nearly everything */ } else if (k === 'air') q *= Z === 1 ? 2e-5 + p.water * 0.15 : Z === 7 ? 4e-3 : 1e-6; else if (Z === 6) q *= 3e-3; else if (Z === 8) q *= 0.47 + p.water; else if (Z === 16 || CHA.has(Z)) q *= 0.12 * (1 - 0.8 * hot); else if ([11, 19, 37, 55, 9, 17, 35, 53].includes(Z)) q *= 0.25 * (1 - 0.7 * hot);
     if (e.logHalf < 30) q *= Math.pow(2, -Math.min(1000, yr / Math.pow(10, e.logHalf))) + (Z > 83 && Z < 92 ? 1e-9 : 0) * (n[92] + n[90]) / Math.max(n[Z], 1e-30);   // decay, topped up by uranium and thorium chains
-    const kc = k === 'iron' ? 12 : k === 'sulphide' ? 1.6 : k === 'air' ? 0.05 : Z === 26 ? 12 : 0.02, kr = [92, 90, 19, 37, 55, 56, 57, 58, 38, 3, 13, 14, 11].includes(Z) ? 14 : k === 'iron' ? 0.4 : 1.1;
-    out.core[Z] = gas ? (Z > 2 ? q : 0) : q * kc; out.mantle[Z] = gas ? q : q; out.crust[Z] = gas ? 0 : q * kr; out.total[Z] = q;
+    const kc = k === 'iron' ? 12 : k === 'sulphide' ? 1.6 : k === 'air' ? 0.05 : Z === 26 ? 12 : 0.02, kr = KR[Z] ?? (k === 'iron' ? (Z > 31 ? 4e-4 : 0.02) : k === 'rock' && Z > 30 ? 12 : 1.1), km = Z === 26 ? 0.14 : k === 'iron' ? (Z > 31 ? 3e-3 : 0.05) : 1;
+    out.core[Z] = gas ? (Z > 2 ? q : 0) : q * kc; out.mantle[Z] = gas ? q : q * km; out.crust[Z] = gas ? 0 : q * kr; out.total[Z] = q;
     out.sea[Z] = Z === 1 ? 0.108 : Z === 8 ? 0.857 : q * ([11, 17, 35, 53, 5, 16, 12, 20, 19].includes(Z) ? 0.9 : 1e-5);
   }
   if (frame) { const P = (frame.N2 + frame.O2 + frame.CO2 + frame.CH4 + frame.Ar + frame.H2 + frame.H2O) || 1; out.air[7] = frame.N2 * 28 / P; out.air[8] = (frame.O2 * 32 + frame.CO2 * 32 + frame.H2O * 16) / P; out.air[6] = (frame.CO2 * 12 + frame.CH4 * 12) / P; out.air[18] = frame.Ar * 40 / P; out.air[1] = (frame.H2 * 2 + frame.H2O * 2 + frame.CH4 * 4) / P; for (const [z, f] of [[2, 5e-6], [10, 1.8e-5], [36, 1e-6], [54, 9e-8], [86, 1e-18]]) out.air[z] = f; if (gas) for (let Z = 1; Z <= 118; Z++) out.air[Z] = n[Z] * mt.table[Z - 1].A; }
