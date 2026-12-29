@@ -246,7 +246,7 @@ export class Cosmology {
       while (a < 50 && q(a) > 0) a *= 1.01;
       if (a < 50) add(this.tOf(a), 'Dark energy wins', 'Expansion stops slowing and starts to speed up.');
     }
-    add(this.t0, 'Scale factor 1', 'The moment that matches our own present day.');
+    add(this.t0, 'Today', 'The moment that matches our own present day.');
     const lastStar = 1.2e13 * this.d.life * Math.pow(this.d.Mmin / 0.075, -2.0) * YR;
     if (this.d.stars > 0.2) add(1e14 * YR < lastStar * 10 ? 1e14 * YR : lastStar * 10, 'Stars go out', 'The last red dwarfs fade. Only embers remain.');
     add(1e15 * YR, 'Planets torn loose', 'Close passes strip dead stars of their worlds.');

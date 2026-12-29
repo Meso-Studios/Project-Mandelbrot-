@@ -3,7 +3,7 @@
 // Every origin of life invents its own genetic code. Mutations hit letters; bodies follow.
 import { Rng, hash2, hash3, u01 } from '../core/rng.js';
 import { clamp } from '../core/units.js';
-import { NREG, network, settle } from './regulation.js';
+import { NREG, NSIG, network, settle } from './regulation.js';
 
 export const LETTERS = 'ACGTPZBS';
 export const CODON = { 2: 5, 4: 3, 6: 2, 8: 2 };
@@ -11,9 +11,11 @@ export const CODON = { 2: 5, 4: 3, 6: 2, 8: 2 };
 export const AA = { A: [1.8, 88.6, 0], R: [-4.5, 173.4, 1], N: [-3.5, 114.1, 0], D: [-3.5, 111.1, -1], C: [2.5, 108.5, 0], Q: [-3.5, 143.8, 0], E: [-3.5, 138.4, -1], G: [-0.4, 60.1, 0], H: [-3.2, 153.2, 0.1], I: [4.5, 166.7, 0], L: [3.8, 166.7, 0], K: [-3.9, 168.6, 1], M: [1.9, 162.9, 0], F: [2.8, 189.9, 0], P: [-1.6, 112.7, 0], S: [-0.8, 89, 0], T: [-0.7, 116.1, 0], W: [-0.9, 227.8, 0], Y: [-1.3, 193.6, 0], V: [4.2, 140, 0] };
 export const AAS = Object.keys(AA);
 const HYD = AAS.map((a) => AA[a][0] / 3), VOL = AAS.map((a) => (AA[a][1] - 137) / 42), CHG = AAS.map((a) => AA[a][2] * 1.4);
-export const TRAITS = ['heat optimum', 'heat range', 'light harvest', 'pigment colour', 'oxygen use', 'cell complexity', 'cell adhesion', 'body size', 'segments', 'limb pairs', 'limb length', 'limb shape', 'body stretch', 'armour', 'nerves', 'brain', 'eyes', 'bonding', 'grasping', 'brood size', 'meat eating', 'skin hue', 'markings', 'habitat', 'lifespan', 'copy repair'];
+export const TRAITS = ['heat optimum', 'heat range', 'light harvest', 'pigment colour', 'oxygen use', 'cell complexity', 'cell adhesion', 'body size', 'segments', 'limb pairs', 'limb length', 'limb shape', 'body stretch', 'armour', 'nerves', 'brain', 'eyes', 'bonding', 'grasping', 'brood size', 'meat eating', 'skin hue', 'markings', 'habitat', 'lifespan', 'copy repair', 'form: limb load', 'form: heat keeping', 'form: reach', 'form: eye size', 'form: hide', 'form: colour match', 'form: smoothness', 'form: chest', 'form: sails', 'form: feelers'];
 export const GENES = TRAITS.length, GLEN = 14, PLEN = 10, NG = GENES + NREG;
-export const T = Object.fromEntries(['topt', 'trange', 'photo', 'pigment', 'oxy', 'cell', 'multi', 'size', 'seg', 'limbs', 'limbLen', 'limbType', 'stretch', 'armor', 'nerve', 'brain', 'eyes', 'social', 'hands', 'brood', 'carn', 'hue', 'pattern', 'habitat', 'life', 'repair'].map((k, i) => [k, i]));
+export const T = Object.fromEntries(['topt', 'trange', 'photo', 'pigment', 'oxy', 'cell', 'multi', 'size', 'seg', 'limbs', 'limbLen', 'limbType', 'stretch', 'armor', 'nerve', 'brain', 'eyes', 'social', 'hands', 'brood', 'carn', 'hue', 'pattern', 'habitat', 'life', 'repair', 'form'].map((k, i) => [k, i]));
+/** The ten form genes as measures from -1.2 to 1.2 */
+export const formOf = (x) => Float32Array.from({ length: 10 }, (_, i) => (x[T.form + i] - 0.5) * 2.4);
 export const geneName = (i) => (i < GENES ? TRAITS[i] : `switch ${String.fromCharCode(65 + i - GENES)}`);
 
 /** A code table for one origin of life: codon index -> amino acid index (20 = stop). Neighbouring codons mean similar things. */
@@ -32,7 +34,10 @@ const logit = (p) => Math.log(clamp(p, 0.003, 0.997) / (1 - clamp(p, 0.003, 0.99
 export const switchOn = (p, e) => 1 / (1 + Math.exp(-(logit(p) + 2.2 * (e - 0.5))));
 
 /** Shared machinery: anything with proteins (or their stand-ins), promoters and motifs can be regulated and evolved. */
+const signalMotifs = (seed, B) => Array.from({ length: NSIG }, (_, j) => ({ m: Uint8Array.from({ length: 5 }, (_, i) => hash3(seed, 21 + j, i) % B), q: u01(hash3(seed, 31, j)) < 0.5 ? -1.1 : 1.1 }));
 export class Genome {
+  /** Set the outside signals (heat, light, weight, air), each about -1 to 1 */
+  feel(sig) { this.sig = Float32Array.from(sig); return this; }
   /** Expression levels of every gene plus cached network, and the finished traits */
   full(g) {
     const net = network(this, g), e = settle(net), x = new Float32Array(GENES);
@@ -41,7 +46,7 @@ export class Genome {
   }
   express(g) { return this.full(g).x; }
   /** Trait after a change confined to one ordinary gene (switch genes need full()) */
-  quick(g, t, net) { let s = net.bias[t] = this.basal(g, t); for (let j = 0; j < NREG; j++) s += (net.W[t * NREG + j] = this.bind(net.motif, j, g, t) * net.sign[j]) * net.reg[j]; return switchOn(this.score(g, t), 1 / (1 + Math.exp(-s))); }
+  quick(g, t, net) { let s = net.bias[t] = this.basal(g, t); if (this.sigMotif) for (let j = 0; j < NSIG; j++) s += (net.E[t * NSIG + j] = this.bind(this.sigMotif, j, g, t) * this.sigMotif[j].q) * net.sig[j]; for (let j = 0; j < NREG; j++) s += (net.W[t * NREG + j] = this.bind(net.motif, j, g, t) * net.sign[j]) * net.reg[j]; return switchOn(this.score(g, t), 1 / (1 + Math.exp(-s))); }
   trait(g, t) { return this.full(g).x[t]; }
 }
 export class Tape extends Genome {
@@ -50,6 +55,7 @@ export class Tape extends Genome {
     this.w = new Float32Array(NG * GLEN * 3);                                       // which residues matter in each protein
     for (let i = 0; i < this.w.length; i++) this.w[i] = Math.sqrt(-2 * Math.log(u01(hash3(seed, 11, i)) + 1e-9)) * Math.cos(6.2831853 * u01(hash3(seed, 12, i)));
     this.recog = Uint8Array.from({ length: 21 * 5 }, (_, i) => hash3(seed, 13, i) % B);   // which letter each residue likes to touch
+    this.sigMotif = signalMotifs(seed, B);
     this.prom = Float32Array.from({ length: PLEN * B }, (_, i) => (u01(hash3(seed, 14, i)) - 0.5) * 1.1);
   }
   random(r) { const g = new Uint8Array(this.size); for (let i = 0; i < g.length; i++) g[i] = r.int(this.B); return g; }
@@ -83,7 +89,7 @@ export class Machine extends Genome {
   constructor(seed, shape = {}) {
     super(); const r = new Rng(seed ^ 0xca11); this.kind = 'machine'; this.seed = seed; this.B = clamp(shape.states ?? 2 + r.int(4), 2, 5); this.n = 1; this.gene = 34; this.pl = 9; this.size = NG * this.gene; this.steps = shape.steps ?? 7 + r.int(12);
     const k = this.B, lam = (shape.lambda ?? r.range(0.35, 0.62)) * (1 - 1 / k) * 1.5; this.rule = new Uint8Array(k ** 3); for (let i = 1; i < this.rule.length; i++) this.rule[i] = r.chance(lam) ? 1 + r.int(k - 1) : (i / k | 0) % k;   // Langton's lambda sets how lively the law is
-    this.w = Float32Array.from({ length: NG * k * 2 }, () => r.normal()); this.a = new Uint8Array(this.gene); this.b = new Uint8Array(this.gene); this.prom = Float32Array.from({ length: 9 * k }, () => r.range(-0.55, 0.55));
+    this.w = Float32Array.from({ length: NG * k * 2 }, () => r.normal()); this.a = new Uint8Array(this.gene); this.b = new Uint8Array(this.gene); this.sigMotif = signalMotifs(seed, k); this.prom = Float32Array.from({ length: 9 * k }, () => r.range(-0.55, 0.55));
     this.glyphs = r.pick(['·○◐●◎', '░▒▓█▚', '╱╲╳│─', '◇◈◆❖⬖', '▁▃▅▇▉']);
   }
   random(r) { const g = new Uint8Array(this.size); for (let i = 0; i < g.length; i++) g[i] = r.int(this.B); return g; }

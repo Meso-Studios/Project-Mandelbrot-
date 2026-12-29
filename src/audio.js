@@ -1,0 +1,9 @@
+// A quiet drone tuned by the state of the universe: hotter is higher and rougher. Off until asked for.
+import { clamp } from './core/units.js';
+export class Sound {
+  constructor(app) { this.app = app; this.on = false; }
+  set(v) { this.on = v; if (v) this.start(); if (this.g) this.g.gain.setTargetAtTime(v ? 0.11 : 0, this.c.currentTime, 0.6); }
+  wake() { if (this.c?.state === 'suspended') this.c.resume(); }
+  start() { if (this.c) return; const C = window.AudioContext || window.webkitAudioContext; if (!C) return; const c = (this.c = new C()), g = (this.g = c.createGain()), f = (this.f = c.createBiquadFilter()); g.gain.value = 0; f.type = 'lowpass'; f.frequency.value = 400; f.connect(g); g.connect(c.destination); this.o = [1, 1.5, 2.01, 2.98].map((k, i) => { const o = c.createOscillator(), a = c.createGain(); o.type = i % 2 ? 'sine' : 'triangle'; o.frequency.value = 55 * k; a.gain.value = 0.32 / (i + 1); o.connect(a); a.connect(f); o.start(); return [o, k]; }); const n = c.createBufferSource(), b = c.createBuffer(1, c.sampleRate * 3, c.sampleRate), d = b.getChannelData(0); let v = 0; for (let i = 0; i < d.length; i++) { v = 0.98 * v + 0.02 * (Math.random() * 2 - 1); d[i] = v * 3; } n.buffer = b; n.loop = true; this.nz = c.createGain(); this.nz.gain.value = 0.1; n.connect(this.nz); this.nz.connect(f); n.start(); }
+  tick() { if (!this.on || !this.c) return; const T = this.app.U.cosmo.TOf(this.app.t), l = clamp(Math.log10(T) / 12, 0, 1), id = this.app.view.id, base = { cosmos: 49, galaxy: 55, hole: 32.7, system: 65.4, planet: 73.4, surface: 82.4 }[id] * (1 + l), t = this.c.currentTime; this.o.forEach(([o, k]) => o.frequency.setTargetAtTime(base * k, t, 1.2)); this.f.frequency.setTargetAtTime(180 + 2600 * l + (id === 'surface' ? 700 : 0), t, 1); this.nz.gain.setTargetAtTime(id === 'surface' ? 0.5 : 0.08 + 0.6 * l, t, 1); }
+}

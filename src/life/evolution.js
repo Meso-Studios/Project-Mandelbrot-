@@ -9,6 +9,8 @@ import { clamp, smooth, lerp, GYR, MYR, YR } from '../core/units.js';
 import { starState } from '../physics/stars.js';
 import { climate, insolation, radiogenic, totalP, psat, escapeV, jeans, WEIGHT } from '../physics/planet.js';
 import { T, GENES } from './dna.js';
+import { optimum, misfit, signals } from './adapt.js';
+import { groundColor, pigmentRGB } from '../gfx/look.js';
 import { media, sparkRate, rollOrigin, makeHeredity } from './genesis.js';
 
 const ROOT = 'Arch Bry Cal Cten Dros Ech Fung Gast Hal Lept Mega Nect Ophi Pter Rhiz Sten Tetr Uro Veno Xen Zyg Acro Bath Cer Derm Eury Phyl Tham Lith Pyr Chlor Cyan Rhod Mel Leuc Orth Plat Trich'.split(' ');
@@ -18,16 +20,17 @@ export const latin = (r) => `${r.pick(ROOT)}${r.pick(MID)}${r.pick(GEN)} ${r.pic
 
 const kimura = (s, N) => { if (Math.abs(s) < 1e-9) return 1 / (2 * N); const a = -2 * s, b = -4 * N * s; if (b > 500) return 0; return clamp(Math.expm1(a) / Math.expm1(b), 0, 1); };
 
-export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, matter, seed, maxT = 2e13 * YR, tweak = {}, snRate = 0.4, progress = () => {} }) {
+export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, matter, seed, maxT = 2e13 * YR, tweak = {}, snRate = 0.4, probe = false, progress = () => {} }) {
   const r = new Rng(hash2(p.seed, seed ?? 0x11fe)), k = d.Tchem * (matter?.bond ?? 1), end = Math.min(maxT, starState(M, 0, d).life ?? maxT);
   // How lucky this world's mix of minerals and tides is. Spans orders of magnitude, and nobody knows the true spread.
-  const luck = 0.022 * Math.pow(10, r.normal(0, 0.8)), origins = []; let H = null, O = null;
+  const luck = (tweak.seed ? 60 : 0.022) * Math.pow(10, r.normal(0, 0.8)), origins = []; let H = null, O = null;
   const frames = [], events = [], species = [], alive = [];
   const vol = { ...p.vol }, gas = { N2: 0, O2: 0, CO2: 0, CH4: 0, H2: p.env > 1e-3 ? 50 : 0.5, Ar: 0 }; let water = clamp(p.vol.H2O / 270, 0, 200);
-  let bands = null, life = false, everLife = false, sub = false, euk = false, biomass = 0, civ = null, tCarbon = 0, prevSnow = false, prevLiquid = false, oxi = false, landLife = false, dead = false, lastBig = -1, prevRun = false, uid = 0;
+  let bands = null, life = false, everLife = false, sub = false, euk = false, biomass = 0, civ = null, tCarbon = 0, prevSnow = false, prevLiquid = false, oxi = false, landLife = false, dead = false, lastBig = -1, prevRun = false, uid = 0, everMedia = false;
   const say = (t, type, n, x = '', mag = 0, extra) => events.push({ t, type, n, x, mag, ...extra });
   const solid = p.env < 0.003, Ve = escapeV(p.m, p.r);
-  const addSp = (t, parent, genome, full = H.full(genome)) => { const s = { id: uid++, parent: parent ? parent.id : -1, born: t, died: Infinity, name: latin(r), genome, x: full.x, net: full.net, o: origins.length - 1, share: 0.01, W: 0, peak: 0, muts: parent ? parent.muts : 0, hist: [] }; species.push(s); alive.push(s); return s; };
+  const addSp = (t, parent, genome, full = H.full(genome)) => { const s = { id: uid++, parent: parent ? parent.id : -1, born: t, died: Infinity, name: latin(r), genome, x: full.x, net: full.net, o: origins.length - 1, share: 0.01, W: 0, peak: 0, muts: parent ? parent.muts : 0, hist: [], sig: Float32Array.from(H.sig || [0, 0, 0, 0]), opt: null, nz: parent && !r.chance(0.3) ? clamp(parent.nz + r.normal(0, 0.12), 0, 1) : r.beta(1.3, 1.6) };   // nz: the size of meal this lineage has specialised in; small meals are commonest
+   species.push(s); alive.push(s); return s; };
   const kill = (s, t, why) => { s.died = t; s.why = why; const i = alive.indexOf(s); if (i >= 0) alive.splice(i, 1); };
   const hist = (t) => (t < 100 * MYR ? 3 * MYR : t < 8 * GYR ? 7 * MYR : t / 140);
   let t = 5 * MYR, step = 0;
@@ -90,6 +93,7 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
     // --- spark -------------------------------------------------------------
     const subOcean = solid && !liquid && water > 0.05 && (p.tide > 0.05 || (p.m > 0.05 && heat > 0.5)) && Tk < 273;
     const med = media({ solid, T: Tk, Tmin: cl.Tmin / k, Tmax: cl.Tmax / k, P: cl.P, water, liquid, subOcean, CO2: gas.CO2, icy: p.water > 0.03, oc });
+    for (const k in med) if (med[k] > 0) everMedia = true; if (probe && !everMedia && t > 1.1 * GYR) break;
     if (!life && t > 80 * MYR) {
       const sp = sparkRate(med, Tk, d.life0, luck * laws.abio * (everLife ? 0.5 : 1));
       if (sp.sum > 0 && r.chance(1 - Math.exp(-sp.sum * dG))) {
@@ -104,20 +108,20 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
     if (life) {
       const tb = bands, O2 = O.oxygenic ? gas.O2 : 0.12, light = sub ? 0 : clamp(S / 1361, 0, 2.5), Pt = totalP(gas), starPeak = clamp((2898 / st.T * 1000 - 350) / 500, 0, 1), land = 1 - oc;
       const nB = alive.length, plants = alive.reduce((q, s) => q + (s.x[T.photo] > 0.5 ? s.share : 0), 0), prey = biomass;
-      const env = (x, crowd) => {
+      const env = (x, crowd, nz) => {
         const to = O.T0 + O.dT * x[T.topt], wd = O.dT * (0.046 + 0.2 * x[T.trange]); let best = -99;
         if (sub) best = -(((Math.max(Tk, O.T0 + O.dT * 0.2) - to) / wd) ** 2); else for (let b = 0; b < 24; b += 2) { const q = -(((tb[b] / k - to) / wd) ** 2) - (O.solvent === 'water' && tb[b] / k < 262 ? 1.5 : 0); if (q > best) best = q; }
         let W = 0.8 * Math.max(best, -6) - 0.25 * x[T.trange];
-        const ph = smooth(0.42, 0.6, x[T.photo]), ox = x[T.oxy], cx = x[T.cell], mu = smooth(0.42, 0.58, x[T.multi]) * (euk ? 1 : 0), br = x[T.brain], hab = x[T.habitat];
+        const ph = smooth(0.42, 0.6, x[T.photo]), ox = x[T.oxy], cx = x[T.cell], mu = smooth(0.42, 0.58, x[T.multi]) * smooth(0.36, 0.47, cx) * (euk ? 1 : 0), br = x[T.brain], hab = x[T.habitat];
         const o2e = O.oxygenic ? smooth(5e-4, 0.03, O2) : 0.55, aer = ox * o2e;                 // other chemistries burn other things
         W += ph * (1.25 * light / (0.35 + light) * (1 - 1.1 * Math.abs(x[T.pigment] - starPeak)) - 0.35) + (1 - ph) * (0.25 + 0.75 * clamp(prey, 0, 1) * (0.4 + 0.6 * aer));
         W += aer * 0.9 - (O.oxygenic ? (1 - ox) * smooth(1e-3, 0.02, O2) * 1.3 : 0) - ox * (1 - o2e) * 0.35;
         W += euk ? cx * (1.1 * aer - 0.25) : -1.6 * Math.max(0, cx - 0.42);
-        W += mu * (0.9 * aer - 0.35 + 0.2 * smooth(0.02, 0.15, O2)) + (euk ? 0 : -2 * Math.max(0, x[T.multi] - 0.45));
+        W += mu * (0.9 * aer - 0.35 + 0.2 * smooth(0.02, 0.15, O2)) + (euk ? 0 : -2 * Math.max(0, x[T.multi] - 0.45)) - (euk ? 0.5 * Math.max(0, smooth(0.42, 0.58, x[T.multi]) - mu) : 0) - (1 - ph) * mu * 1.5 * (1 - clamp(prey / 0.4, 0, 1));   // bodies need whole cells, and grazers starve when nothing grows
         const animal = mu * (1 - ph);
         // what a body is good for depends on where it lives
         const sz = x[T.size], szMax = clamp(0.35 + 1.4 * Math.pow(O2 / 0.21 + 1e-4, 0.35) * Math.pow(9.8 / (p.g + 1), 0.25) - 0.45, 0.1, 1);
-        W += mu * (0.5 * sz - 2.4 * Math.max(0, sz - szMax) ** 1.0) - (1 - mu) * 0.5 * sz;
+        W += mu * (0.12 * szMax - 5 * (sz - (0.06 + 0.94 * nz) * szMax) ** 2 - 2.4 * Math.max(0, sz - szMax)) - (1 - mu) * 0.5 * sz;
         const ashore = smooth(0.4, 0.5, hab), air = smooth(0.82, 0.92, hab);
         W += ashore * (mu * (0.55 * smooth(0.03, 0.12, O2) * Math.min(1, land * 3) + 0.25 * plants) - 0.7 * (1 - mu) - (land < 0.03 ? 1.2 : 0) - (O2 < 0.02 ? 0.8 : 0)) + air * (0.5 * Pt / (0.6 + Pt) * (1 - sz) * x[T.limbType] * 1.6 - 0.35);
         W += animal * (0.5 * x[T.nerve] + 0.35 * x[T.eyes] * light + 0.35 * x[T.limbs] * (0.4 + 0.6 * x[T.limbLen]) + 0.25 * x[T.armor] * clamp(nB / 60, 0, 1) - 0.3 * x[T.armor] * ashore * sz);
@@ -128,25 +132,32 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
       };
       const KEY = [T.topt, T.photo, T.size, T.habitat, T.carn, T.oxy, T.limbType, T.stretch];
       const crowd = (x, self) => { let c = 0; for (const o of alive) { if (o === self) continue; let q = 0; for (const j of KEY) { const e = x[j] - o.x[j]; q += e * e; } c += o.share * Math.exp(-q * 14); } return c * 1.6; };
-      const props = 5 * O.pace, effort = clamp(laws.mut * O.mut * (matter?.muta ?? 1), 0.02, 60);
+      // The place itself: what an embryo senses, and which form would serve each species best
+      const hunters = alive.reduce((q, s) => q + (s.x[T.carn] > 0.6 && s.x[T.multi] > 0.5 ? s.share : 0), 0), sig = signals({ Tk, T0: O.T0, dT: O.dT, S, g: p.g, P: Pt, sub }); if (!H.sig || sig.some((v, i) => Math.abs(v - H.sig[i]) > 0.12)) { H.feel(sig); for (const s of alive) { const f = H.full(s.genome); s.x = f.x; s.net = f.net; } }
+      const suits = (s) => { let bt = Tk, bd = 1e9; const to = O.T0 + O.dT * s.x[T.topt]; if (!sub) for (let b = 0; b < 24; b += 3) { const d = Math.abs(tb[b] / k - to); if (d < bd) { bd = d; bt = tb[b] / k; } } return optimum({ x: s.x, g: p.g, Tk: bt, S, P: Pt, sub, hunters, T0: O.T0, dT: O.dT, fly: s.x[T.habitat] > 0.86 && s.x[T.limbType] >= 0.62 || O.solvent === 'sky', swim: s.x[T.habitat] < 0.42 }); };
+      const props = 6 * O.pace, effort = clamp(laws.mut * O.mut * (matter?.muta ?? 1), 0.02, 60);
       for (const s of alive) {
-        const c = crowd(s.x, s); s.W = env(s.x, c);
-        const Ne = 2e3 * Math.pow(10, 3 * (1 - s.x[T.multi])), n = props * Math.pow(effort, 0.5) * (1.4 - 0.8 * s.x[T.repair]) * Math.min(3, dt / (6 * MYR)), np = Math.floor(n) + (r.chance(n % 1) ? 1 : 0);
+        s.opt = s.x[T.multi] > 0.45 ? suits(s) : null; s.sig = H.sig; const c = crowd(s.x, s) + 0, fit = (x) => env(x, c, s.nz) - (s.opt ? misfit(x, T.form, s.opt) : 0); s.W = fit(s.x);
+        // An empty world is full of openings: bodies change fastest just after they first appear (adaptive radiation)
+        const Ne = 2e3 * Math.pow(10, 3 * (1 - s.x[T.multi])), n = props * Math.pow(effort, 0.5) * (1.4 - 0.8 * s.x[T.repair]) * Math.min(3, dt / (6 * MYR)) * (s.x[T.multi] > 0.5 ? 2.5 + 4 * clamp(1 - alive.length / 70, 0, 1) : 1), np = Math.floor(n) + (r.chance(n % 1) ? 1 : 0);
         for (let i = 0; i < np; i++) {
           const donor = s.x[T.cell] < 0.45 && alive.length > 1 ? r.pick(alive).genome : null, [g, ti] = H.mutate(s.genome, r, donor);
           if (ti >= GENES) {                                                                 // a switch gene moved: many traits shift at once
-            const f = H.full(g), W2 = env(f.x, c); if (r.chance(1 - Math.pow(1 - kimura(clamp(W2 - s.W, -1, 1), Ne), 400))) { s.genome = g; s.x = f.x; s.net = f.net; s.W = W2; s.muts++; } continue;
+            const f = H.full(g), W2 = fit(f.x); if (r.chance(1 - Math.pow(1 - kimura(clamp(W2 - s.W, -1, 1), Ne), 400))) { s.genome = g; s.x = f.x; s.net = f.net; s.W = W2; s.muts++; } continue;
           }
           const v = H.quick(g, ti, s.net), old = s.x[ti];
           if (v === old) { if (r.chance(0.5)) { s.genome = g; s.muts++; } continue; }       // silent: drifts
-          s.x[ti] = v; const W2 = env(s.x, c), sel = W2 - s.W;
+          s.x[ti] = v; const W2 = fit(s.x), sel = W2 - s.W;
           // thousands of copies of each mutation arise per step, so the chance that one sweeps is compounded
           const pf = 1 - Math.pow(1 - kimura(clamp(sel, -1, 1), Ne), 400);
           if (r.chance(pf)) { s.genome = g; s.W = W2; s.muts++; } else { s.x[ti] = old; H.quick(s.genome, ti, s.net); }
         }
       }
       // ecology: shares follow fitness; the unfit fade
-      let Wm = 0, tot = 0; for (const s of alive) { s.share *= Math.exp(clamp(s.W * 0.9, -4, 4) * Math.min(1, dt / (5 * MYR)) * 0.35); tot += s.share; } for (const s of alive) { s.share /= tot || 1; Wm += s.share * s.W; s.peak = Math.max(s.peak, s.share); }
+      let Wm = 0, tot = 0; for (const s of alive) { s.share *= Math.exp(clamp(s.W * 0.9, -4, 4) * Math.min(1, dt / (5 * MYR)) * 0.35); tot += s.share; }
+      // Only a slice of what grows can be passed up the food chain, so bodies that eat can never outweigh what feeds them
+      let eat = 0; const eats = (s) => s.x[T.multi] > 0.5 && s.x[T.photo] < 0.5; for (const s of alive) if (eats(s)) eat += s.share; const lim = 0.3 * (tot - eat); if (eat > lim && lim > 0) { for (const s of alive) if (eats(s)) s.share *= lim / eat; tot += lim - eat; }
+      for (const s of alive) { s.share /= tot || 1; Wm += s.share * s.W; s.peak = Math.max(s.peak, s.share); }
       // rare inventions
       if (!euk && alive.some((s) => s.x[T.oxy] > 0.4) && O2 > 2e-3 && r.chance(1 - Math.exp(-dG * 0.42 * O.pace * clamp(alive.length / 8, 0, 2)))) { euk = true; say(t, 'leap', O.normal ? 'One cell swallows another' : 'Two kinds of life fuse', 'Neither is digested. One becomes the engine of the other, and complex life is possible.', 0.9); }
       if (blow > 0.05) {
@@ -188,9 +199,9 @@ export function simulateHistory({ planet: p, star: { M, birth = 0 }, laws, d, ma
   }
   for (const s of alive) { if (t >= end * 0.999) { s.died = t; s.why = 'the star died'; } }
   if (life && t >= end * 0.99) say(t, 'sterile', 'All life ends', 'The star swells and the world is ash.', 1);
-  for (const s of species) delete s.net;
+  for (const s of species) { delete s.net; delete s.opt; s.sig = Float32Array.from(s.sig || [0, 0, 0, 0]); }
   events.sort((a, b) => a.t - b.t);
-  return { frames, events, species, civ, origins, luck, end: t };
+  return { frames, events, species, civ, origins, luck, end: t, env: { sub: !!frames[Math.floor(frames.length / 2)]?.sub, g: p.g, P: frames.at(-1)?.P, ground: groundColor(matter, p, frames[Math.floor(frames.length / 2)], 4 * GYR) } };
 }
 let everMulti = false, lastEye = -1;
 export function history(o) { everMulti = false; lastEye = -1; return simulateHistory(o); }
@@ -206,8 +217,8 @@ function civilisation(sp, t0, r, { gas, land, light, laws, p }) {
     const cap = K0 * (0.0015 + Math.min(tech, 1) ** 2 * 0.35 + clamp(tech - 1, 0, 1) * 2.2) * Math.exp(-co2 * 0.25) * worlds, gr = 0.012 * (1 - pop / cap);
     pop = Math.max(0, pop * Math.exp(clamp(gr * dt, -0.6, 0.6)));
     tech += dt * cunning * 1.6e-6 * Math.pow(pop / 1e6, 0.33) * (0.25 + tech * 1.6) * Math.exp(-0.12 * tech) * (war > 0 ? 0.4 : 1); war = Math.max(0, war - dt);
-    if (tech > 0.12) say('Fields and cities', 'Seeds are sown on purpose. Writing follows.', 0.6);
-    if (tech > 1) { say('Engines', 'They burn what the dead forests left behind.', 0.7); }
+    if (tech > 0.12) say('Ideas start to last', 'What one of them learns, all of them can use. They begin to change the land on purpose.', 0.6);
+    if (tech > 1) { say('Borrowed strength', 'They learn to make heat and matter do their work.', 0.7); }
     if (tech > 1 && tech < 2.4) co2 += dt * pop / 8e9 * 0.008; else co2 *= Math.exp(-dt / 4000);
     if (tech > 1.45) say('They split the atom', 'Now they can end themselves in an afternoon.', 0.9);
     if (tech > 1.6) say('They leave the ground', 'A handful of them see their whole world at once.', 0.8);

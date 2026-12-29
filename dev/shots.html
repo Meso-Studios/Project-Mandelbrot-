@@ -1,0 +1,10 @@
+<!doctype html><meta charset=utf8><style>body{margin:0;background:#000}canvas{display:block}</style><canvas id=c></canvas><script type=module>
+import { GL, QUALITY } from '../src/gfx/gl.js'; import { Post } from '../src/gfx/post.js'; import { CosmosScene, rot4 } from '../src/gfx/cosmos.js'; import { GalaxyScene } from '../src/gfx/galaxy.js'; import { HoleScene } from '../src/gfx/hole.js'; import { PlanetGfx } from '../src/gfx/planet.js'; import { lookOf, spinMatrix, pigmentRGB } from '../src/gfx/look.js';
+import { Universe, roughFrame, frameAt } from '../src/world.js'; import { MYR, GYR } from '../src/core/units.js'; import { defaultLaws } from '../src/physics/laws.js';
+const P = new URLSearchParams(location.search), W = +P.get('w') || 960, H = +P.get('h') || 540, q = QUALITY[+(P.get('q') || 1)], cv = document.getElementById('c'); cv.width = W; cv.height = H;
+const g = new GL(cv), post = new Post(g); post.resize(W, H, q.bloom); window.g = g;
+const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+window.camAt = (pos, look = [0, 0, 0], fov = 45) => { const f = norm(look.map((v, i) => v - pos[i])), r = norm(cross(f, [0, 1, 0])), u = cross(r, f), tan = Math.tan(fov * Math.PI / 360); return { pos, f, r, u, tan, res: [W, H], proj: [H / W / tan, 1 / tan] }; };
+const noSky = { uSkySeed: 7, uGalB: 1, uGalN: norm([0.3, 0.8, 0.2]), uGalC: norm([1, -0.3, -0.2]), uSkyStars: 0.9 };
+Object.assign(window, { GLX: { g, post, q, CosmosScene, GalaxyScene, HoleScene, PlanetGfx, lookOf, spinMatrix, pigmentRGB, Universe, roughFrame, frameAt, MYR, GYR, rot4, defaultLaws, noSky, norm } }); window.ready = true;
+</script>

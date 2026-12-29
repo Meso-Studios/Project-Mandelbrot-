@@ -54,7 +54,7 @@ function* walk({ comp, salt, k, top, now, rnd }) {
   const low = new Uint8Array(256), high = new Uint8Array(256);
   for (let l = 0; l < k; l++) {
     const range = l === k - 1 ? top : 65536; let pick = -1;
-    if (l < Lib.WORDS && comp.need[l]) {
+    if (l < comp.need.length && comp.need[l]) {
       const o = l * 64; for (let v = 0; v < 256; v++) { low[v] = comp.ok[o + (v >> 3)] >> (v & 7) & 1; high[v] = comp.ok[o + 32 + (v >> 3)] >> (v & 7) & 1; }
       const [a, b, c, e] = Lib.keys(s); let n = 0;
       for (let d = 0; d < range; d++) { let x = (d + a) & 0xffff; x ^= x >>> 7; x = Math.imul(x, b) & 0xffff; x ^= x >>> 9; x = Math.imul(x, c) & 0xffff; x ^= x >>> 8; x = (x + e) & 0xffff; if (low[x & 255] && high[x >> 8]) { n++; if (pick < 0) pick = d; } }
@@ -68,7 +68,7 @@ function* walk({ comp, salt, k, top, now, rnd }) {
 /** N: BigInt library size. Yields progress, returns the winner. */
 export function* scan({ comp, N, salt, budget = 420000, now = () => performance.now(), rnd = Math.random }) {
   const { k, top } = Lib.sizeOf(N);
-  return k <= Lib.PWORDS ? yield* branchAndBound({ comp, salt, k, top, budget, now }) : yield* walk({ comp, salt, k: Math.min(k, Lib.WORDS + 64), top, now, rnd });
+  return k <= Lib.PWORDS && comp.u ? yield* branchAndBound({ comp, salt, k, top, budget, now }) : yield* walk({ comp, salt, k: Math.min(k, comp.need.length + 64), top, now, rnd });
 }
 /** Honest check for small libraries: generate every single planet, no shortcuts. */
 export function bruteForce({ comp, N, salt }) {
