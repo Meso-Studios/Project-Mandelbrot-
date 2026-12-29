@@ -1,0 +1,1 @@
+{"name":"project-mandelbrot","private":true,"type":"module","scripts":{"test":"for f in tests/*.mjs; do case $f in *h.mjs) ;; *) node $f || exit 1;; esac; done"}}

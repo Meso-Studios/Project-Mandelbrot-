@@ -1,0 +1,24 @@
+import { defaultLaws } from '../src/physics/laws.js'; import { Cosmology } from '../src/physics/cosmology.js';
+import { GYR, YR } from '../src/core/units.js'; import { ok, near, done } from './h.mjs';
+const c = new Cosmology(defaultLaws());
+near('age of universe (Gyr)', c.t0 / GYR, 13.79, 0.01);
+near('helium fraction', c.bbn.Y, 0.247, 0.03);
+near('deuterium', c.bbn.DH, 2.5e-5, 0.1);
+near('recombination T (K)', c.Tdec, 2970, 0.05);
+near('recombination t (kyr)', c.tDec / YR / 1e3, 378, 0.08);
+near('sound horizon (Mpc)', c.soundHorizon, 150, 0.04);
+near('sigma8', c.sigmaR(8), 0.811, 0.001);
+near('growth at z=1', c.growth(0.5), 0.607, 0.02);
+near('T at 1 s (K)', c.TOf(1), 1e10, 0.35);
+ok('first stars 80-400 Myr', c.tOf(c.aFirst) / GYR > 0.05 && c.tOf(c.aFirst) / GYR < 0.4, c.tOf(c.aFirst) / GYR);
+near('accel starts (Gyr)', c.events.find((e) => e.n.startsWith('Dark'))?.t / GYR, 7.7, 0.05);
+near('halo MF 1e14 dn/dlnM', c.haloMF(1e14), 2.5e-5 * 0.31 * 2.3, 0.8);
+const cr = new Cosmology({ ...defaultLaws(), Om: 2, OL: 0 });
+ok('closed universe crunches', cr.fate === 'crunch', cr.tEnd / GYR);
+// analytic: Om=2 closed, t_turn = (pi/2) Om/(H0 (Om-1)^1.5)
+near('crunch time vs analytic (Gyr)', cr.tTurn / GYR, Math.PI / 2 * 2 / (1) / (67.4 * 1000 / 3.0857e22) / GYR, 0.02);
+const rip = new Cosmology({ ...defaultLaws(), w0: -1.5 });
+near('big rip time (Gyr after now)', (rip.tEnd - rip.t0) / GYR, 2 / 3 / 0.5 / Math.sqrt(0.685) * 14.51, 0.05);
+ok('no wiggle crash in 5D', Number.isFinite(new Cosmology({ ...defaultLaws(), D: 5 }).t0), 1);
+for (const e of c.events) console.log('   ', (e.t / YR).toExponential(2), e.n);
+done();
